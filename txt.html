@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Cloud Notepad</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #eef2f8;
+    font-family: Arial, sans-serif;
+    color: #18243a;
+}
+
+.container {
+    max-width: 1000px;
+    margin: 20px auto;
+    background: white;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 8px 30px #0002;
+}
+
+header {
+    background: #243b68;
+    color: white;
+    padding: 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+h2 {
+    margin: 0;
+}
+
+#status {
+    font-size: 12px;
+}
+
+.toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 12px;
+    background: #e7edf6;
+}
+
+button {
+    padding: 9px 12px;
+    border: 1px solid #bdc9da;
+    background: white;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #dce8ff;
+}
+
+.search {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+}
+
+.search input {
+    flex: 1;
+    min-width: 120px;
+    padding: 9px;
+    border: 1px solid #bdc9da;
+    border-radius: 6px;
+}
+
+textarea {
+    width: 100%;
+    height: 60vh;
+    min-height: 300px;
+    border: none;
+    padding: 18px;
+    resize: vertical;
+    font-family: monospace;
+    font-size: 16px;
+    line-height: 1.6;
+    outline: none;
+}
+
+footer {
+    padding: 12px;
+    background: #e7edf6;
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 13px;
+}
+
+.dark {
+    background: #151b25;
+    color: white;
+}
+
+.dark .container,
+.dark textarea {
+    background: #242d3b;
+    color: white;
+}
+
+.dark .toolbar,
+.dark footer {
+    background: #354258;
+}
+
+.dark button {
+    background: #46536b;
+    color: white;
+}
+
+@media(max-width:600px) {
+    .container {
+        margin: 0;
+        border-radius: 0;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<header>
+    <h2>📝 Cloud Notepad</h2>
+    <span id="status">Connecting...</span>
+</header>
+
+<div class="toolbar">
+
+<button onclick="clearNote()">Clear</button>
+
+<button onclick="downloadNote()">Download TXT</button>
+
+<button onclick="document.getElementById('file').click()">
+Open TXT
+</button>
+
+<input type="file" id="file" accept=".txt" hidden>
+
+<button onclick="undoText()">Undo</button>
+
+<button onclick="redoText()">Redo</button>
+
+<button onclick="insertDate()">Date / Time</button>
+
+<button onclick="toggleWrap()">Word Wrap</button>
+
+<button onclick="toggleDark()">Dark Mode</button>
+
+<button onclick="changeFont(-2)">A-</button>
+
+<button onclick="changeFont(2)">A+</button>
+
+<button onclick="copyText()">Copy</button>
+
+</div>
+
+<div class="search">
+
+<input id="findText" placeholder="Find text">
+
+<input id="replaceText" placeholder="Replace with">
+
+<button onclick="findNext()">Find</button>
+
+<button onclick="replaceOne()">Replace</button>
+
+<button onclick="replaceAll()">Replace All</button>
+
+</div>
+
+<textarea
+id="notepad"
+placeholder="Connecting to Firebase..."
+disabled></textarea>
+
+<footer>
+
+<span id="characters">0 Characters</span>
+
+<span id="words">0 Words</span>
+
+<span id="lines">1 Line</span>
+
+<span>☁️ Firebase Cloud Sync</span>
+
+</footer>
+
+</div>
+
+<script type="module">
+
+import { initializeApp }
+from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+
+import {
+    getAuth,
+    setPersistence,
+    inMemoryPersistence,
+    signInAnonymously
+}
+from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+
+import {
+    getFirestore,
+    doc,
+    onSnapshot,
+    setDoc
+}
+from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+
+/* FIREBASE CONFIGURATION */
+
+const firebaseConfig = {
+
+    apiKey: "AIzaSyBhGnoGRkcSqGz_d7yPdXPpv5Br1pfi5m8",
+
+    authDomain: "cloud-notepad-5c7c7.firebaseapp.com",
+
+    projectId: "cloud-notepad-5c7c7",
+
+    storageBucket: "cloud-notepad-5c7c7.firebasestorage.app",
+
+    messagingSenderId: "175193435080",
+
+    appId: "1:175193435080:web:b14f5b05cd059c9cd1eefd"
+
+};
+
+
+/* INITIALIZE FIREBASE */
+
+const app = initializeApp(firebaseConfig);
+
+const auth = getAuth(app);
+
+const db = getFirestore(app);
+
+const noteReference = doc(
+    db,
+    "sharedNotes",
+    "my-notes"
+);
+
+
+/* VARIABLES */
+
+const notepad = document.getElementById("notepad");
+
+const status = document.getElementById("status");
+
+let saveTimer;
+
+let connected = false;
+
+let hasUnsavedChanges = false;
+
+let saving = false;
+
+let wordWrap = true;
+
+
+/* UPDATE COUNTERS */
+
+function updateCounters() {
+
+    const text = notepad.value;
+
+    document.getElementById("characters").textContent =
+        text.length + " Characters";
+
+    document.getElementById("words").textContent =
+        (text.trim() ? text.trim().split(/\s+/).length : 0)
+        + " Words";
+
+    document.getElementById("lines").textContent =
+        text.split("\n").length + " Lines";
+
+}
+
+
+/* SAVE NOTE TO FIREBASE */
+
+async function saveNote() {
+
+    if (!connected || saving) return;
+
+    clearTimeout(saveTimer);
+
+    saving = true;
+
+    const content = notepad.value;
+
+    try {
+
+        status.textContent = "Saving...";
+
+        await setDoc(noteReference, {
+
+            content: content,
+
+            updatedAt: Date.now()
+
+        });
+
+        if (notepad.value === content) {
+
+            hasUnsavedChanges = false;
+
+            status.textContent = "☁️ Synced";
+
+        } else {
+
+            hasUnsavedChanges = true;
+
+        }
+
+    } catch (error) {
+
+        status.textContent = "Save failed: " + error.message;
+
+    } finally {
+
+        saving = false;
+
+        if (hasUnsavedChanges && notepad.value !== content) {
+
+            clearTimeout(saveTimer);
+
+            saveTimer = setTimeout(saveNote, 500);
+
+        }
+
+    }
+
+}
+
+
+/* TEXT CHANGED */
+
+function textChanged() {
+
+    updateCounters();
+
+    if (!connected) return;
+
+    if (notepad.value.length > 100000) {
+
+        status.textContent = "Maximum 100000 characters";
+
+        return;
+
+    }
+
+    hasUnsavedChanges = true;
+
+    status.textContent = "Editing...";
+
+    clearTimeout(saveTimer);
+
+    saveTimer = setTimeout(saveNote, 700);
+
+}
+
+
+/* FIREBASE CONNECTION */
+
+async function connectFirebase() {
+
+    try {
+
+        status.textContent = "Connecting...";
+
+        await setPersistence(
+            auth,
+            inMemoryPersistence
+        );
+
+        await signInAnonymously(auth);
+
+        onSnapshot(noteReference, (snapshot) => {
+
+            if (snapshot.metadata.hasPendingWrites) return;
+
+            const cloudText = snapshot.exists()
+                ? String(snapshot.data().content ?? "")
+                : "";
+
+            if (!connected) {
+
+                connected = true;
+
+                notepad.disabled = false;
+
+                notepad.value = cloudText;
+
+                updateCounters();
+
+                status.textContent = "Connected";
+
+                return;
+
+            }
+
+            if (!hasUnsavedChanges && !saving) {
+
+                if (notepad.value !== cloudText) {
+
+                    notepad.value = cloudText;
+
+                    updateCounters();
+
+                    status.textContent = "Updated from cloud";
+
+                }
+
+            } else if (notepad.value === cloudText) {
+
+                hasUnsavedChanges = false;
+
+                status.textContent = "☁️ Synced";
+
+            }
+
+        }, (error) => {
+
+            status.textContent =
+                "Connection error: " + error.message;
+
+        });
+
+    } catch (error) {
+
+        status.textContent =
+            "Connection failed: " + error.message;
+
+    }
+
+}
+
+connectFirebase();
+
+
+/* EDITOR FEATURES */
+
+notepad.addEventListener("input", textChanged);
+
+
+window.clearNote = function() {
+
+    if (!connected) return;
+
+    if (confirm("Clear the shared note on all devices?")) {
+
+        notepad.value = "";
+
+        textChanged();
+
+    }
+
+};
+
+
+window.downloadNote = function() {
+
+    const blob = new Blob(
+        [notepad.value],
+        { type: "text/plain;charset=utf-8" }
+    );
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+
+    link.download = "note.txt";
+
+    link.click();
+
+    URL.revokeObjectURL(url);
+
+};
+
+
+document.getElementById("file")
+.addEventListener("change", async function(event) {
+
+    const file = event.target.files[0];
+
+    if (!file || !connected) return;
+
+    if (!confirm("Replace the shared note?")) return;
+
+    notepad.value = await file.text();
+
+    textChanged();
+
+});
+
+
+window.undoText = function() {
+
+    notepad.focus();
+
+    document.execCommand("undo");
+
+    textChanged();
+
+};
+
+
+window.redoText = function() {
+
+    notepad.focus();
+
+    document.execCommand("redo");
+
+    textChanged();
+
+};
+
+
+window.insertDate = function() {
+
+    if (!connected) return;
+
+    const date = new Date().toLocaleString();
+
+    notepad.setRangeText(
+        date,
+        notepad.selectionStart,
+        notepad.selectionEnd,
+        "end"
+    );
+
+    textChanged();
+
+};
+
+
+window.toggleWrap = function() {
+
+    wordWrap = !wordWrap;
+
+    notepad.wrap = wordWrap ? "soft" : "off";
+
+    notepad.style.whiteSpace =
+        wordWrap ? "pre-wrap" : "pre";
+
+};
+
+
+window.toggleDark = function() {
+
+    document.body.classList.toggle("dark");
+
+};
+
+
+window.changeFont = function(amount) {
+
+    const currentSize =
+        parseInt(getComputedStyle(notepad).fontSize);
+
+    const newSize = Math.max(
+        10,
+        Math.min(36, currentSize + amount)
+    );
+
+    notepad.style.fontSize = newSize + "px";
+
+};
+
+
+window.copyText = async function() {
+
+    try {
+
+        await navigator.clipboard.writeText(notepad.value);
+
+        status.textContent = "Copied";
+
+    } catch {
+
+        notepad.select();
+
+        status.textContent = "Select and copy manually";
+
+    }
+
+};
+
+
+/* FIND TEXT */
+
+window.findNext = function() {
+
+    const query =
+        document.getElementById("findText").value;
+
+    if (!query) return false;
+
+    const text = notepad.value.toLowerCase();
+
+    let index = text.indexOf(
+        query.toLowerCase(),
+        notepad.selectionEnd
+    );
+
+    if (index === -1) {
+
+        index = text.indexOf(query.toLowerCase());
+
+    }
+
+    if (index === -1) {
+
+        status.textContent = "Text not found";
+
+        return false;
+
+    }
+
+    notepad.focus();
+
+    notepad.setSelectionRange(
+        index,
+        index + query.length
+    );
+
+    return true;
+
+};
+
+
+/* REPLACE ONE */
+
+window.replaceOne = function() {
+
+    if (!connected) return;
+
+    const query =
+        document.getElementById("findText").value;
+
+    const replacement =
+        document.getElementById("replaceText").value;
+
+    if (!query) return;
+
+    const selected = notepad.value.slice(
+        notepad.selectionStart,
+        notepad.selectionEnd
+    );
+
+    if (selected.toLowerCase() !== query.toLowerCase()) {
+
+        if (!window.findNext()) return;
+
+    }
+
+    notepad.setRangeText(
+        replacement,
+        notepad.selectionStart,
+        notepad.selectionEnd,
+        "end"
+    );
+
+    textChanged();
+
+};
+
+
+/* REPLACE ALL */
+
+window.replaceAll = function() {
+
+    if (!connected) return;
+
+    const query =
+        document.getElementById("findText").value;
+
+    const replacement =
+        document.getElementById("replaceText").value;
+
+    if (!query) return;
+
+    const escaped = query.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+    );
+
+    const regex = new RegExp(escaped, "gi");
+
+    notepad.value = notepad.value.replace(
+        regex,
+        () => replacement
+    );
+
+    textChanged();
+
+};
+
+
+/* CTRL + S */
+
+document.addEventListener("keydown", function(event) {
+
+    if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "s"
+    ) {
+
+        event.preventDefault();
+
+        window.downloadNote();
+
+    }
+
+});
+
+updateCounters();
+
+</script>
+
+</body>
+</html>
